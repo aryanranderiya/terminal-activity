@@ -15,7 +15,20 @@
 
 ## Install
 
-Requires macOS and the Xcode Command Line Tools. The installer downloads the source, builds for your Mac, and installs `terminal-activity` in `~/.local/bin`:
+Requires macOS and the Xcode Command Line Tools.
+
+### Homebrew
+
+```sh
+brew tap govijr/tap
+brew install govijr/tap/terminal-activity
+```
+
+The formula builds terminal-activity from source. To update it later, run `brew update` followed by `brew upgrade terminal-activity`.
+
+### Install script
+
+The installer downloads the source, builds for your Mac, and installs `terminal-activity` in `~/.local/bin`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/govijr/terminal-activity/main/install.sh | sh
