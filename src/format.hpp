@@ -2,8 +2,11 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <optional>
 
 namespace terminal_activity {
+
+std::string temperature_text(std::optional<double> value);
 
 // A printf with one number, such as "%.1f".
 std::string printf_text(const char* format, double value);

@@ -150,6 +150,8 @@ int dump(const Options& o) {
               size_text(static_cast<double>(r.memory.total), 1024).c_str(), uptime_text(r.uptime_s).c_str(),
               printf_text("%.2f", r.load1).c_str());
   std::printf("CPU       %s over %zu cores\n", percent_text(r.cpu).c_str(), r.cores.size());
+  std::printf("Temp      CPU %s  ·  GPU %s\n", temperature_text(r.temperatures.cpu_c).c_str(),
+              temperature_text(r.temperatures.gpu_c).c_str());
   const Memory& m = r.memory;
   std::printf("Memory    %s used of %s: app %s, wired %s, compressed %s, cached %s, free %s\n",
               size_text(static_cast<double>(m.used), 1024).c_str(), size_text(static_cast<double>(m.total), 1024).c_str(),

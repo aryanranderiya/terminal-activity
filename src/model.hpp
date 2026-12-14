@@ -49,6 +49,7 @@ struct Rates {
 
   // CPU
   double cpu = 0;               // 0 to 1, all cores together
+  Temperatures temperatures;
   std::vector<double> cores;    // 0 to 1 each
   double load1 = 0;
   std::string cpu_model;

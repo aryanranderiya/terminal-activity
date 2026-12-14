@@ -47,6 +47,8 @@ terminal-activity --view wall
 terminal-activity --help
 ```
 
+CPU and GPU temperatures are averaged from readable hardware sensors and shown in Celsius. Sensors vary across Mac models; `—` means no supported reading is available. Temperature data uses an undocumented, read-only AppleSMC interface, which may change in future macOS versions.
+
 The live interface requires a terminal with the Kitty graphics protocol, such as Rex, Ghostty, Kitty or WezTerm. It reads local macOS system information and does not need root. `--dump` and `--shot` don't require a graphics-capable terminal.
 
 Click a card or press **1–4** to inspect it. Use **←/→** to change CPU core, **Enter** on a process for details, **/** to filter, **e** for activity events, and **s** to change sort. **w** switches to the animated wall; **f** changes its focus and **l** toggles the legend. Space pauses and **q** quits.

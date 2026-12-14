@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "temperature.hpp"
 
 namespace terminal_activity {
 
@@ -55,6 +56,7 @@ struct Snapshot {
   std::string cpu_model;
   int logical_cpus = 0;
   std::vector<Core> cores;
+  Temperatures temperatures;
   Memory memory;
   std::vector<Interface> interfaces;
   std::vector<Process> processes;

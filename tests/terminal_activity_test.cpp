@@ -4,6 +4,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -344,7 +346,31 @@ static void terminal_palette() {
   CHECK(contrast(ink_for(light.coral), light.coral) >= 4.5);
 }
 
+static void temperature_readings() {
+  constexpr uint32_t flt = 0x666c7420, sp78 = 0x73703738;
+  const float value = 52.5f;
+  uint8_t bytes[4]; std::memcpy(bytes, &value, sizeof value);
+  CHECK(decode_temperature(flt, bytes, 4).has_value());
+  CHECK(near(*decode_temperature(flt, bytes, 4), 52.5));
+  const uint8_t fixed[] = {0x32, 0x80};
+  CHECK(near(*decode_temperature(sp78, fixed, 2), 50.5));
+  CHECK(!decode_temperature(flt, bytes, 2));
+  CHECK(!decode_temperature(0, bytes, 4));
+  CHECK(!mean_temperatures({40, 0, 150, std::numeric_limits<double>::quiet_NaN()}, true));
+  CHECK(near(*mean_temperatures({40, 42, 50}, true), 46));
+  CHECK(near(*mean_temperatures({40}, false), 40));
+  CHECK(temperature_text(47.3) == "47°C");
+  CHECK(temperature_text(std::nullopt) == "—");
+  Snapshot input = reading(5); input.temperatures = {47.3, 44.2};
+  Monitor monitor; const Rates rates = monitor.update(input);
+  CHECK(rates.temperatures.cpu_c && near(*rates.temperatures.cpu_c, 47.3));
+  DashState state;
+  axtui::Tester tester([&](axtui::Ui& ui) { return dashboard(ui, rates, state, false); }, axtui::TermSize{80, 30, 17, 36});
+  CHECK(tester.shows("47°C") && tester.shows("44°C"));
+}
+
 int main() {
+  temperature_readings();
   terminal_palette();
   histories_and_events();
   dashboard_interaction();

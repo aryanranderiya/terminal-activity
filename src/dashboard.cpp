@@ -75,6 +75,20 @@ Node header(Ui& ui, const Rates& r, bool paused) {
       .center();
 }
 
+// Temperatures get their own line so they stay legible beside the compact charts.
+Node temperatures(Ui& ui, const Rates& r) {
+  const Palette pal(ui.theme);
+  const bool pending = r.at == 0;
+  auto reading = [&](const char* name, std::optional<double> value, Color color) {
+    const std::string shown = pending ? "..." : temperature_text(value);
+    return row({text(name, ui.theme.muted, true),
+                text(shown, value ? color : ui.theme.faint, true).scale(2.0f)}).gap(ui.ch).center().grow();
+  };
+  return row({reading("CPU", r.temperatures.cpu_c, pal.coral),
+              reading("GPU", r.temperatures.gpu_c, pal.cyan),
+              text("TEMP", ui.theme.faint).clip()}).gap(ui.ch * 2).center();
+}
+
 // One chip for each core, lit by how busy it is.
 Node cpu_panel(Ui& ui, const Rates& r) {
   const Palette pal(ui.theme);
@@ -165,6 +179,15 @@ Node cycles_panel(Ui& ui, const Rates& r) {
 }
 
 Node band(Ui& ui, const Rates& r, DashState& st) {
+  if (ui.height < ui.lh * 26) {
+    const Theme& t = ui.theme;
+    auto cpu = std::move(text("CPU " + percent_text(r.cpu), t.fg).clip().grow()).on_click([&st] { st.detail = Detail::Cpu; });
+    auto mem = std::move(text("MEM " + size_text(static_cast<double>(r.memory.used), 1024), t.fg).clip().grow()).on_click([&st] { st.detail = Detail::Memory; });
+    auto net = std::move(text("NET ↓ " + size_text(r.rx) + "/s  ↑ " + size_text(r.tx) + "/s", t.fg).clip().grow()).on_click([&st] { st.detail = Detail::Network; });
+    auto cyc = std::move(text("CYC " + count_text(r.cycles) + "/s", t.fg).clip().grow()).on_click([&st] { st.detail = Detail::Cycles; });
+    return panel(ui, "OVERVIEW", col({row({std::move(cpu), std::move(mem)}).gap(ui.ch),
+                                      row({std::move(net), std::move(cyc)}).gap(ui.ch)}).gap(ui.lh * 0.2f));
+  }
   auto cpu = std::move(cpu_panel(ui, r)).on_click([&st] { st.detail = Detail::Cpu; });
   auto mem = std::move(memory_panel(ui, r)).on_click([&st] { st.detail = Detail::Memory; });
   auto net = std::move(network_panel(ui, r)).on_click([&st] { st.detail = Detail::Network; });
@@ -312,6 +335,7 @@ Node dashboard(Ui& ui, const Rates& r, DashState& st, bool paused) {
   for (const auto* p : rows) st.last_pids.push_back(p->pid);
   std::vector<Node> body;
   body.push_back(header(ui, r, paused));
+  body.push_back(temperatures(ui, r));
   body.push_back(band(ui, r, st));
   if (st.filtering || !st.filter.empty()) {
     body.push_back(input(ui, "filter", st.filter, {"Filter processes by name or PID", [&st, &ui](const std::string&) {

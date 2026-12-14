@@ -285,6 +285,7 @@ Snapshot sample(bool network) {
   Snapshot s;
   s.at = now_seconds();
   s.network_enabled = network;
+  s.temperatures = read_temperatures();
   read_cpu(s);
   read_memory(s);
   read_interfaces(s);

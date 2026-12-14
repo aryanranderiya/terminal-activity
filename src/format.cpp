@@ -4,6 +4,11 @@
 
 namespace terminal_activity {
 
+std::string temperature_text(std::optional<double> value) {
+  return value ? printf_text("%.0f", *value) + "°C" : "—";
+}
+
+
 std::string printf_text(const char* format, double value) {
   char buf[64];
   std::snprintf(buf, sizeof buf, format, value);

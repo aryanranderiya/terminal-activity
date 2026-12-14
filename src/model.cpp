@@ -28,6 +28,7 @@ Rates Monitor::update(Snapshot s) {
   r.at = s.at;
   r.load1 = s.load1;
   r.cpu_model = s.cpu_model;
+  r.temperatures = s.temperatures;
   r.logical_cpus = s.logical_cpus;
   r.uptime_s = s.uptime_s;
   r.boot_time = s.boot_time;
