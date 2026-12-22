@@ -401,6 +401,31 @@ static void wall_change_does_not_grow_with_time() {
   CHECK(old < fresh * 2);
 }
 
+// A sprite is drawn once, however often it's shown, and placing it leaves the pixels alone.
+static void sprites_are_drawn_once() {
+  axtui::Canvas c(40, 20);
+  int drawn = 0;
+  auto show = [&](const std::string& key, int x) {
+    c.sprite(key, x, 2, 6, 4, axtui::rgb(0x000000), [&](axtui::Canvas& picture) {
+      ++drawn;
+      picture.rect({0, 0, 6, 4}, axtui::rgb(0xff0000));
+    });
+  };
+  auto red = [&](int x) { return c.row(3)[x * 4] == 255 && c.row(3)[x * 4 + 1] == 0; };
+  c.clear(axtui::rgb(0x000000));
+  show("a", 1);
+  show("a", 20);
+  CHECK(drawn == 1 && red(2) && red(21) && !red(10) && c.placed().empty());
+  c.place_sprites(true);
+  c.clear(axtui::rgb(0x000000));
+  show("a", 1);
+  show("b", 20);
+  CHECK(drawn == 2 && !red(2) && c.placed().size() == 2);
+  CHECK(c.placed()[0].sprite->id != c.placed()[1].sprite->id);
+  show("a", 37);  // reaches past the edge, so it's copied in instead
+  CHECK(c.placed().size() == 2 && red(38));
+}
+
 int main() {
   temperature_readings();
   terminal_palette();
@@ -418,6 +443,7 @@ int main() {
   wall_labels_come_from_the_machine();
   reroll_changes_the_seed();
   wall_moves_and_lights();
+  sprites_are_drawn_once();
   wall_change_does_not_grow_with_time();
   live_sampler();
   if (failures) {

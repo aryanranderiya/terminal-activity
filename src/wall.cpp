@@ -107,6 +107,7 @@ struct Frame {
   uint64_t seed = 0;
   Shape shape{};
   Palette palette{Theme::for_background(rgb(0x0b0b0b))};
+  Color background;
   double change_clock = 0, scan = 0, phase = 0, detail = 0, load = 0, cpu = 0;
   std::vector<double> cores;
   double weights[6] = {};
@@ -121,6 +122,12 @@ void draw_wall(Paint& p, Rect area, const Frame& f, float ch, float lh) {
   const int rows = static_cast<int>((area.h + gap_y) / pitch);
   const int cores = static_cast<int>(f.cores.size());
   const float radius = chip_h * 0.22f;
+  // What else a chip's picture depends on: the theme's colours and the size of the text.
+  std::string look = '|' + std::to_string(ch) + '|' + std::to_string(lh);
+  auto add = [&look](Color c) { look += '|' + std::to_string(c.r << 16 | c.g << 8 | c.b); };
+  for (int kind = kKindCoral; kind <= kKindDim; ++kind) add(fill_of(kind, f.palette));
+  add(f.palette.grey);
+  add(f.background);
   for (int row = 0; row < rows; ++row) {
     const float y = area.y + static_cast<float>(row) * pitch;
     const double v = (row * pitch + chip_h / 2) / area.h;
@@ -167,7 +174,14 @@ void draw_wall(Paint& p, Rect area, const Frame& f, float ch, float lh) {
           }
         }
       }
-      draw_chip(p, Rect{area.x + static_cast<float>(x0) * ch, y, static_cast<float>(w) * ch - gap_x, chip_h}, chip, radius);
+      // The same few hundred chips cover the wall, so each is drawn once. On whole pixels, so they all look alike.
+      const float chip_w = static_cast<float>(w) * ch - gap_x;
+      const std::string key = chip.label + '|' + std::to_string(kind) + '|' + std::to_string(w) + look;
+      p.canvas.sprite(key, static_cast<int>(std::lround(area.x + static_cast<float>(x0) * ch)), static_cast<int>(std::lround(y)),
+                      static_cast<int>(std::ceil(chip_w)), static_cast<int>(std::ceil(chip_h)), f.background, [&](Canvas& c) {
+                        Paint picture{c, p.font};
+                        draw_chip(picture, Rect{0, 0, chip_w, chip_h}, chip, radius);
+                      });
     }
   }
 }
@@ -283,6 +297,7 @@ Node wall(Ui& ui, const Rates& r, WallState& st, bool paused) {
 
   Frame f;
   f.palette = Palette(ui.theme);
+  f.background = ui.theme.bg;
   f.seed = st.seed;
   f.shape = shape_of(st.seed);
   f.change_clock = st.change_clock;
