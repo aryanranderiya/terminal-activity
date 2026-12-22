@@ -1,6 +1,8 @@
 #include "sample.hpp"
 
 #include <arpa/inet.h>
+#include <dirent.h>
+#include <fcntl.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <unistd.h>
@@ -98,14 +100,17 @@ void read_interfaces(Snapshot& s) {
   }
 }
 
-void read_host(Snapshot& s) {
+std::string read_cpu_model() {
   std::ifstream cpuinfo("/proc/cpuinfo");
   std::string line;
   while (std::getline(cpuinfo, line))
-    if (line.starts_with("model name")) {
-      s.cpu_model = line.substr(line.find(':') + 2);
-      break;
-    }
+    if (line.starts_with("model name")) return line.substr(line.find(':') + 2);
+  return {};
+}
+
+void read_host(Snapshot& s) {
+  static const std::string cpu_model = read_cpu_model();  // reading it asks every core for its clock speed
+  s.cpu_model = cpu_model;
   s.logical_cpus = static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN));
   s.boot_time = read_keyed("/proc/stat")["btime"];
   const double up = std::difftime(std::time(nullptr), static_cast<time_t>(s.boot_time));
@@ -114,53 +119,84 @@ void read_host(Snapshot& s) {
   if (getloadavg(load, 1) == 1) s.load1 = load[0];
 }
 
-// /proc/<pid>/stat: "pid (name) state ppid ...". The name can hold spaces and parentheses.
-bool read_stat(Process& p, const fs::path& dir) {
-  const std::string stat = read_file(dir / "stat");
-  const auto open = stat.find('('), close = stat.rfind(')');
-  if (open == std::string::npos || close == std::string::npos) return false;
-  p.name = stat.substr(open + 1, close - open - 1);
-  std::istringstream in(stat.substr(close + 2));
-  std::string field;
-  uint64_t utime = 0, stime = 0;
-  for (int n = 3; in >> field; ++n) {  // numbered as in proc(5)
-    if (n == 4) p.ppid = std::atoi(field.c_str());
-    else if (n == 14) utime = std::strtoull(field.c_str(), nullptr, 10);
-    else if (n == 15) stime = std::strtoull(field.c_str(), nullptr, 10);
-    else if (n == 22) {
-      p.started = std::strtoull(field.c_str(), nullptr, 10);
-      break;
-    }
+// Files for one process, read through its open directory. There are thousands of these a sample, so no streams.
+struct ProcDir {
+  explicit ProcDir(const char* pid) : fd(open((std::string("/proc/") + pid).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)) {}
+  ~ProcDir() { if (fd >= 0) close(fd); }
+  ProcDir(const ProcDir&) = delete;
+  ProcDir& operator=(const ProcDir&) = delete;
+
+  // The start of a file, up to 4 KB, which is more than these files hold. Empty if it can't be read.
+  std::string read(const char* name) const {
+    const int f = openat(fd, name, O_RDONLY | O_CLOEXEC);
+    if (f < 0) return {};
+    char buf[4096];
+    const ssize_t n = ::read(f, buf, sizeof buf);
+    close(f);
+    return n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
   }
+
+  const int fd;
+};
+
+// Where a link points, or empty.
+std::string read_link(int dir, const char* name) {
+  char buf[4096];
+  const ssize_t n = readlinkat(dir, name, buf, sizeof buf);
+  return n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
+}
+
+// "pid (name) state ppid ...". The name can hold spaces and parentheses.
+bool read_stat(Process& p, const ProcDir& dir) {
+  const std::string stat = dir.read("stat");
+  const auto open = stat.find('('), close = stat.rfind(')');
+  if (open == std::string::npos || close == std::string::npos || close + 3 >= stat.size()) return false;
+  p.name = stat.substr(open + 1, close - open - 1);
+  uint64_t fields[23] = {};  // numbered as in proc(5), from 4: the state, 3, is a letter
+  char* at = const_cast<char*>(stat.c_str()) + close + 3;
+  for (int n = 4; n <= 22; ++n) fields[n] = std::strtoull(at, &at, 10);
+  p.ppid = static_cast<int>(fields[4]);
   static const double ns_per_tick = 1e9 / static_cast<double>(sysconf(_SC_CLK_TCK));
-  p.cpu_ns = static_cast<uint64_t>(static_cast<double>(utime + stime) * ns_per_tick);
+  p.cpu_ns = static_cast<uint64_t>(static_cast<double>(fields[14] + fields[15]) * ns_per_tick);
+  p.started = fields[22];
   return true;
 }
 
-void read_usage(Process& p, const fs::path& dir) {
+void read_usage(Process& p, const ProcDir& dir) {
   static const uint64_t page = static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
-  uint64_t size = 0, resident = 0, shared = 0;
-  if (std::ifstream(dir / "statm") >> size >> resident >> shared) {
-    p.resident = resident * page;
-    p.footprint = (resident - std::min(resident, shared)) * page;  // memory only this process holds
-  }
+  const std::string statm = dir.read("statm");  // "size resident shared ..."
+  char* at = const_cast<char*>(statm.c_str());
+  std::strtoull(at, &at, 10);
+  const uint64_t resident = std::strtoull(at, &at, 10), shared = std::strtoull(at, &at, 10);
+  p.resident = resident * page;
+  p.footprint = (resident - std::min(resident, shared)) * page;  // memory only this process holds
   // Readable only for our own processes, unless running as root.
-  std::ifstream io(dir / "io");
-  std::string key;
-  uint64_t value = 0;
-  while (io >> key >> value) {
-    if (key == "read_bytes:") p.disk_read = value;
-    else if (key == "write_bytes:") p.disk_written = value;
-  }
+  const std::string io = dir.read("io");
+  auto value = [&io](const char* key) {
+    const auto found = io.find(key);
+    return found == std::string::npos ? 0 : std::strtoull(io.c_str() + found + std::strlen(key), nullptr, 10);
+  };
+  p.disk_read = value("\nread_bytes:");
+  p.disk_written = value("\nwrite_bytes:");
 }
 
 // Socket inodes a process holds, from its open files. Readable only for our own processes, unless root.
-void read_socket_inodes(const fs::path& dir, size_t process, std::unordered_map<uint64_t, size_t>& owners) {
-  std::error_code ec;
-  for (const auto& fd : fs::directory_iterator(dir / "fd", ec)) {
-    const std::string target = fs::read_symlink(fd.path(), ec).string();
-    if (!ec && target.starts_with("socket:[")) owners[std::strtoull(target.c_str() + 8, nullptr, 10)] = process;
+void read_socket_inodes(const ProcDir& dir, size_t process, std::unordered_map<uint64_t, size_t>& owners) {
+  const int fd = openat(dir.fd, "fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0) return;
+  DIR* files = fdopendir(fd);
+  if (!files) {
+    close(fd);
+    return;
   }
+  char target[32];  // long enough for "socket:[inode]"
+  while (const dirent* file = readdir(files)) {
+    const ssize_t n = readlinkat(fd, file->d_name, target, sizeof target - 1);
+    if (n < 9 || std::memcmp(target, "socket:[", 8) != 0) continue;
+    target[n] = '\0';
+    owners[std::strtoull(target + 8, nullptr, 10)] = process;
+  }
+  closedir(files);
 }
 
 const char* tcp_state_name(int state) {
@@ -218,12 +254,13 @@ void read_processes(Snapshot& s, bool network) {
     if (*end != '\0' || pid <= 0) continue;
     Process p;
     p.pid = static_cast<int>(pid);
-    if (!read_stat(p, entry.path())) continue;  // it exited
+    const ProcDir dir(name.c_str());
+    if (dir.fd < 0 || !read_stat(p, dir)) continue;  // it exited
     // The executable's name, as on macOS; the kernel's 15-character name when that's hidden.
-    if (const fs::path exe = fs::read_symlink(entry.path() / "exe", ec); !ec) p.name = exe.filename();
+    if (const std::string exe = read_link(dir.fd, "exe"); !exe.empty()) p.name = exe.substr(exe.rfind('/') + 1);
     p.counters = true;
-    read_usage(p, entry.path());
-    if (network) read_socket_inodes(entry.path(), s.processes.size(), socket_owners);
+    read_usage(p, dir);
+    if (network) read_socket_inodes(dir, s.processes.size(), socket_owners);
     s.processes.push_back(std::move(p));
   }
   if (!network) return;
